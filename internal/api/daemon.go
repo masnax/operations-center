@@ -601,7 +601,11 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 
 	// File records deleted on other members while this one was offline should be removed.
-	err = d.pruneLocalFiles(ctx, updateSvc, incusImageSvc, clusterArtifactRepo.Prune)
+	pruneLocalFiles := func(ctx context.Context) error {
+		return d.pruneLocalFiles(ctx, updateSvc, incusImageSvc, clusterArtifactRepo.Prune)
+	}
+
+	err = pruneLocalFiles(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "Failed to prune stale local files", logger.Err(err))
 	}
@@ -614,7 +618,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 
 	d.selfRegisterClusterMember(ctx, serverSvc)
 
-	for _, memberTask := range d.memberTasks(serverSvc, imageFlasher, secureBootMedia) {
+	for _, memberTask := range d.memberTasks(serverSvc, imageFlasher, secureBootMedia, pruneLocalFiles) {
 		d.shutdownFuncs = append(d.shutdownFuncs, memberTask(ctx))
 	}
 
@@ -2119,7 +2123,7 @@ func clusterHeartbeatTask(ctx context.Context, membershipSvc clusteringSvc.Membe
 }
 
 // memberTasks returns the background tasks every cluster member runs for its own caches.
-func (d *Daemon) memberTasks(serverSvc provisioning.ServerService, imageFlasher *flasher.Flasher, secureBootMedia provisioning.SecureBootMediaPort) []task.TaskFunc {
+func (d *Daemon) memberTasks(serverSvc provisioning.ServerService, imageFlasher *flasher.Flasher, secureBootMedia provisioning.SecureBootMediaPort, pruneLocalFiles func(ctx context.Context) error) []task.TaskFunc {
 	if config.IsBackgroundTasksDisabled() {
 		return []task.TaskFunc{}
 	}
@@ -2162,9 +2166,18 @@ func (d *Daemon) memberTasks(serverSvc provisioning.ServerService, imageFlasher 
 		slog.InfoContext(ctx, "Secure boot enrollment media prune completed")
 	}
 
+	// The startup only removes the unknown files old enough, so a fast restart keeps the files of a refresh interrupted shortly before.
+	pruneLocalFilesTask := func(ctx context.Context) {
+		err := pruneLocalFiles(ctx)
+		if err != nil {
+			slog.WarnContext(ctx, "Failed to prune stale local files", logger.Err(err))
+		}
+	}
+
 	return []task.TaskFunc{
 		task.New(pruneSeedImageCacheTask, task.Every(config.SeedImageCachePruneInterval), 10*time.Second),
 		task.New(pruneSecureBootMediaTask, task.Every(config.SecureBootMediaPruneInterval), 10*time.Second),
+		task.New(pruneLocalFilesTask, task.Every(config.LocalFilesPruneInterval, task.SkipFirst), 10*time.Second),
 	}
 }
 

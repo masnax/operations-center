@@ -244,6 +244,9 @@ const (
 	// Interval in which the seed image cache is pruned.
 	SeedImageCachePruneInterval = 10 * time.Minute
 
+	// Interval in which the local files of updates, images and cluster artifacts not assigned to this member are pruned.
+	LocalFilesPruneInterval = 10 * time.Minute
+
 	// ACME server certificate renew interval.
 	ACMEServerCertificateRenewInterval = 24 * time.Hour
 

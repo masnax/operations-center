@@ -340,7 +340,7 @@ standalone server uses `memberfiles.StandaloneMemberID`.
   checks. Register additional removal checks as `RemovalCheck` values in
   `memberRemovalChecks`.
 * A loop over entities on several members should skip unreachable members with
-  a warning. The member deletes stale files on its next startup.
+  a warning. The member deletes stale files on its startup and every ten minutes.
 * A cache file that a member can generate again should be recorded with
   `mediarecord` and a new media type. Renew the lease when the file is read.
   Prune by the records, not by the file time alone. Otherwise members delete
