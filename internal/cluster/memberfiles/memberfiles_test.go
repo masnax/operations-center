@@ -20,7 +20,7 @@ func TestDeleteUnknownFiles(t *testing.T) {
 	dir := t.TempDir()
 
 	old := time.Now().Add(-2 * time.Minute)
-	for _, name := range []string{"a/known", "a/unknown", "b/c/unknown", "fresh/unknown"} {
+	for _, name := range []string{"a/known", "a/known.partial", "a/unknown", "a/unknown.partial", "b/c/unknown", "fresh/unknown"} {
 		filename := filepath.Join(dir, filepath.FromSlash(name))
 
 		err := os.MkdirAll(filepath.Dir(filename), 0o700)
@@ -40,6 +40,8 @@ func TestDeleteUnknownFiles(t *testing.T) {
 
 	require.FileExists(t, filepath.Join(dir, "a", "known"))
 	require.NoFileExists(t, filepath.Join(dir, "a", "unknown"))
+	require.FileExists(t, filepath.Join(dir, "a", "known.partial"))
+	require.NoFileExists(t, filepath.Join(dir, "a", "unknown.partial"))
 	require.NoDirExists(t, filepath.Join(dir, "b"))
 	require.FileExists(t, filepath.Join(dir, "fresh", "unknown"))
 	require.DirExists(t, dir)

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -52,7 +53,8 @@ func DeleteUnknownFiles(root *os.Root, known map[string]bool) error {
 			return nil
 		}
 
-		if known[name] {
+		// The partial file of a known file belongs to a download, which is still running.
+		if known[name] || known[strings.TrimSuffix(name, ".partial")] {
 			return nil
 		}
 
