@@ -301,10 +301,11 @@ func (m *Media) Open(ctx context.Context, imageType api.ImageType, id string) (*
 }
 
 // Prune removes the generated media stored by this member, whose lease ended,
-// the media recorded for another member, and leftovers of interrupted
-// generations older than ttl. A media named by inUse is kept and its lease
-// extended, it is recorded for this member, if it is not recorded at all. So is
-// a media not recorded at all, which was read within ttl.
+// the media recorded for another member, also if named by inUse, and leftovers
+// of interrupted generations older than ttl. A media named by inUse is kept and
+// its lease extended, it is recorded for this member, if it has no valid
+// record, also one of another member, whose lease ended. So is a media not
+// recorded at all, which was read within ttl.
 func (m *Media) Prune(ctx context.Context, ttl time.Duration, inUse []string) error {
 	records, err := m.records.Local(ctx)
 	if err != nil {
@@ -384,9 +385,18 @@ func (m *Media) Prune(ctx context.Context, ttl time.Duration, inUse []string) er
 				continue
 			}
 
-			// Generating it again would sign it with another key, while a BMC reads it.
+			_, holder, err := m.records.Holder(ctx, id)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				errs = append(errs, err)
+				continue
+			}
+
+			// Only the recorded copy is served, so a copy recorded for another member is removed.
+			recordedForOther := err == nil && !holder.Local
+
+			// A BMC might read it, and a copy generated again would differ from it.
 			// A media read recently, which is not recorded at all, e.g. one stored before the records existed, is kept as well.
-			if slices.Contains(inUse, id) || (!recordedAnywhere[id] && time.Since(fileInfo.ModTime()) < ttl) {
+			if !recordedForOther && (slices.Contains(inUse, id) || (!recordedAnywhere[id] && time.Since(fileInfo.ModTime()) < ttl)) {
 				errs = append(errs, m.recordUnrecorded(ctx, id, filename))
 				continue
 			}
@@ -549,7 +559,7 @@ func (m *Media) generatingNow(id string) <-chan struct{} {
 	return m.generating[id]
 }
 
-// recordUnrecorded records an image stored by this member, which is not recorded at all.
+// recordUnrecorded records an image stored by this member, which has no valid record, also taking over a record, whose lease ended.
 func (m *Media) recordUnrecorded(ctx context.Context, id string, filename string) error {
 	_, _, err := m.records.Holder(ctx, id)
 	if err == nil || !errors.Is(err, domain.ErrNotFound) {
