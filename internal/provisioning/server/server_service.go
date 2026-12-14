@@ -95,7 +95,7 @@ type serverService struct {
 
 var _ provisioning.ServerService = &serverService{}
 
-// BackgroundTasks are the tasks a server service runs in the background, its owner stops them on shutdown.
+// BackgroundTasks are tasks run in the background, their owner stops them on shutdown.
 type BackgroundTasks struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -145,8 +145,32 @@ func (b *BackgroundTasks) Stop(ctx context.Context) error {
 		return nil
 
 	case <-ctx.Done():
-		return fmt.Errorf("Failed to wait for the background tasks of the server service: %w", ctx.Err())
+		return fmt.Errorf("Failed to wait for the background tasks: %w", ctx.Err())
 	}
+}
+
+// Go runs fn in a new goroutine, tracked by b, and reports false once Stop was called.
+// fn gets a context without the cancellation and the DB transaction of ctx,
+// which is cancelled once Stop is called.
+// Only the logging related values of ctx are kept.
+func (b *BackgroundTasks) Go(ctx context.Context, fn func(ctx context.Context)) bool {
+	if !b.start() {
+		return false
+	}
+
+	// The task ends with the background tasks.
+	taskCtx, cancel := context.WithCancel(logger.DetachedContext(ctx))
+	stop := context.AfterFunc(b.ctx, cancel)
+
+	go func() {
+		defer b.running.Done()
+		defer cancel()
+		defer stop()
+
+		fn(taskCtx)
+	}()
+
+	return true
 }
 
 type Option func(s *serverService)
@@ -369,25 +393,8 @@ func waitForBMCTask(ctx context.Context, client provisioning.BMCServerClientPort
 }
 
 // runInBackground runs fn in a new goroutine, tracked by s.background.
-// fn gets a context without the cancellation and the DB transaction of ctx,
-// which is cancelled once the background tasks are stopped.
-// Only the logging related values of ctx are kept.
 func (s *serverService) runInBackground(ctx context.Context, fn func(ctx context.Context)) {
-	if !s.background.start() {
-		return
-	}
-
-	// The task ends with the background tasks of the service.
-	taskCtx, cancel := context.WithCancel(logger.DetachedContext(ctx))
-	stop := context.AfterFunc(s.background.ctx, cancel)
-
-	go func() {
-		defer s.background.running.Done()
-		defer cancel()
-		defer stop()
-
-		fn(taskCtx)
-	}()
+	s.background.Go(ctx, fn)
 }
 
 func (s *serverService) PreRegister(ctx context.Context, newServer provisioning.Server) (provisioning.Server, error) {

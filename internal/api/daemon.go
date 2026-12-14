@@ -167,8 +167,8 @@ type Daemon struct {
 	// replaceableAuthorizer is the authorizer, its implementation is replaced on a security config change.
 	replaceableAuthorizer *authz.Replaceable
 
-	// serverBackgroundTasks are the background tasks of the server service, stopped with the daemon.
-	serverBackgroundTasks *provisioningServer.BackgroundTasks
+	// requestTasks are the background tasks requests started, stopped with the daemon.
+	requestTasks *provisioningServer.BackgroundTasks
 
 	// securityRetryCancel stops the background connection retries of the
 	// security infrastructure from the previous configuration.
@@ -253,7 +253,7 @@ func NewDaemon(ctx context.Context, env environment) *Daemon {
 		oidcVerifier:          &authnoidc.Verifier{},
 		authorizer:            &authorizer,
 		replaceableAuthorizer: replaceableAuthorizer,
-		serverBackgroundTasks: provisioningServer.NewBackgroundTasks(),
+		requestTasks:          provisioningServer.NewBackgroundTasks(),
 	}
 
 	// Until the security configuration is loaded, only the unix socket and the cluster members are trusted.
@@ -556,7 +556,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		ErrorLog:    errorLogger,
 	}
 
-	d.shutdownFuncs = append(d.shutdownFuncs, apiShutdownFuncs(d.server, d.serverBackgroundTasks.Stop, imageFlasher)...)
+	d.shutdownFuncs = append(d.shutdownFuncs, apiShutdownFuncs(d.server, d.requestTasks.Stop, imageFlasher)...)
 
 	group, errgroupCtx := errgroup.WithContext(context.Background())
 	d.errgroup = group
@@ -1351,7 +1351,7 @@ func (d *Daemon) setupServerService(
 		updateSvc,
 		d.apiCertificate,
 		provisioningServer.WithWarningEmitter(warningSvc),
-		provisioningServer.WithBackgroundTasks(d.serverBackgroundTasks),
+		provisioningServer.WithBackgroundTasks(d.requestTasks),
 		provisioningServer.WithOperationsCenterMember(d.operationsCenterMember),
 		provisioningServer.WithOperationsCenterMembersContact(d.contactOperationsCenterMembers),
 		provisioningServer.WithOperationsCenterMemberCertificates(d.isClusterMemberCertificate),
@@ -1618,10 +1618,10 @@ func (d *Daemon) setupAPIRoutes(
 
 	internalUpdatesRouter := internalRouter.SubGroup("/updates").AddMiddlewares(requireClusterMemberOrLocal, requireDatabase)
 	refreshWarnings := memberRefreshWarnings{emitter: warningSvc, memberName: d.localMemberName}
-	registerInternalUpdateFilesHandler(internalUpdatesRouter, d.authorizer, updateSvc, refreshWarnings)
+	registerInternalUpdateFilesHandler(internalUpdatesRouter, d.authorizer, updateSvc, refreshWarnings, d.requestTasks)
 
 	internalImagesRouter := internalRouter.SubGroup("/images").AddMiddlewares(requireClusterMemberOrLocal, requireDatabase)
-	registerInternalImageFilesHandler(internalImagesRouter, d.authorizer, incusImageSvc, imageSourceSvc, refreshWarnings)
+	registerInternalImageFilesHandler(internalImagesRouter, d.authorizer, incusImageSvc, imageSourceSvc, refreshWarnings, d.requestTasks)
 
 	internalFilesRouter := internalRouter.SubGroup("/files").AddMiddlewares(requireClusterMemberOrLocal)
 	isMemberAddress := func(ctx context.Context, address string) (bool, error) {
