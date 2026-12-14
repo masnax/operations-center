@@ -152,11 +152,11 @@ func setupClusterOf(t *testing.T, n int) *testCluster {
 func (c *testCluster) join(t *testing.T, via *member, m *member) {
 	t.Helper()
 
-	c.joinWith(t, via, m, false)
+	c.joinWith(t, via, m, nil)
 }
 
-// joinWith is join with the force flag, which discards the data of m.
-func (c *testCluster) joinWith(t *testing.T, via *member, m *member, force bool) {
+// joinWith is join with the fields of request replacing the ones of the join request.
+func (c *testCluster) joinWith(t *testing.T, via *member, m *member, request map[string]any) {
 	t.Helper()
 
 	offsets := map[*member]int64{}
@@ -174,12 +174,15 @@ func (c *testCluster) joinWith(t *testing.T, via *member, m *member, force bool)
 	err := resp.MetadataAsStruct(&token)
 	require.NoError(t, err)
 
-	m.mustAPI(t, http.MethodPost, "/1.0/membership/:join", map[string]any{
+	body := map[string]any{
 		"server_name":     m.name,
 		"cluster_address": m.address,
 		"token":           token,
-		"force":           force,
-	})
+	}
+
+	maps.Copy(body, request)
+
+	m.mustAPI(t, http.MethodPost, "/1.0/membership/:join", body)
 
 	if !slices.Contains(c.members, m) {
 		c.members = append(c.members, m)
@@ -1884,7 +1887,7 @@ func TestClusterMembership(t *testing.T) {
 		status, _ := joiner.request(t, http.MethodGet, "/1.0/provisioning/servers/kept", nil, "")
 		require.Equal(t, http.StatusOK, status, "the refused join keeps the data")
 
-		c.joinWith(t, c.leader(t), joiner, true)
+		c.joinWith(t, c.leader(t), joiner, map[string]any{"force": true})
 		c.waitForRoles(t, map[string]int{"voter": 3, "stand-by": 3})
 
 		for _, m := range c.members {
@@ -2011,7 +2014,12 @@ func TestClusterMembership(t *testing.T) {
 	t.Run("a removed member joins again", func(t *testing.T) {
 		require.NotNil(t, removed, "the member removed by the previous test")
 
-		c.join(t, c.leader(t), removed)
+		// The reset keeps the cluster address, which the join uses without another one.
+		var network map[string]any
+		require.NoError(t, removed.mustGet(t, "/1.0/system/network", &network))
+		require.Equal(t, removed.address, network["cluster_address"])
+
+		c.joinWith(t, c.leader(t), removed, map[string]any{"cluster_address": ""})
 		c.waitForRoles(t, map[string]int{"voter": 3, "stand-by": 3})
 
 		for _, m := range c.members {
