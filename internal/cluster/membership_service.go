@@ -1428,26 +1428,29 @@ func (m *membership) handOverTasks(term context.Context) {
 	busyAtTimeout := map[string][]string{}
 
 	for len(pending) > 0 {
-		// The leadership can move again while the other members stop their tasks.
 		isLeader, err := m.gateway.IsLeader(term)
 		if term.Err() != nil {
 			return
 		}
 
-		if err == nil && !isLeader {
-			m.checkLeadership(m.ctx)
-			return
+		// Without the leadership confirmed, the round starts nothing and the timeout starts again. The leadership check ends the term, once the leadership moved.
+		if err != nil || !isLeader {
+			if err != nil {
+				slog.WarnContext(term, "Failed to check for cluster leadership during the handover of the leader tasks", logger.Err(err))
+			}
+
+			deadline = time.Now().Add(m.handoverTimeout)
+
+			if !m.waitHandoverRound(term) {
+				return
+			}
+
+			continue
 		}
 
-		// While the leadership is unknown, no task is started and the round is repeated.
-		var busy map[string][]string
+		busy, err := m.busyMemberTasks(term)
 		if err != nil {
-			slog.WarnContext(term, "Failed to check for cluster leadership during the handover of the leader tasks", logger.Err(err))
-		} else {
-			busy, err = m.busyMemberTasks(term)
-			if err != nil {
-				slog.WarnContext(term, "Failed to get the leader tasks of the other cluster members", logger.Err(err))
-			}
+			slog.WarnContext(term, "Failed to get the leader tasks of the other cluster members", logger.Err(err))
 		}
 
 		// Work of a task, which this member stopped earlier, is waited for like the work of another member.
@@ -1491,16 +1494,24 @@ func (m *membership) handOverTasks(term context.Context) {
 			break
 		}
 
-		select {
-		case <-term.Done():
+		if !m.waitHandoverRound(term) {
 			return
-
-		case <-time.After(m.handoverInterval):
 		}
 	}
 
 	slog.InfoContext(term, "Started background tasks on the cluster leader")
 	m.reportHandover(term, busyAtTimeout)
+}
+
+// waitHandoverRound waits for the next round of the handover, false if the term ended meanwhile.
+func (m *membership) waitHandoverRound(term context.Context) bool {
+	select {
+	case <-term.Done():
+		return false
+
+	case <-time.After(m.handoverInterval):
+		return true
+	}
 }
 
 // startLeaderTask starts the leader task t of term, unless it runs on this member already, false if the term has ended.
